@@ -1,8 +1,13 @@
 
-// Set to "http://localhost:8000" when the API is ready. Empty = mock data.
-const API_URL = "";
+// Served by the API: live data. Opened as a file: mock data.
+const API_URL = location.protocol.startsWith("http") ? location.origin : "";
 const VERDICTS = ["PASS", "SANITIZE", "BLOCK"];
-const RULES = {hidden_html_comment:"Hidden HTML comment", role_override:"Instruction override", zero_width_chars:"Invisible characters", fake_delimiter:"Fake system delimiter", social_engineering:"Social engineering"};
+const RULES = {html_comment:"Hidden HTML comment", hidden_html_comment:"Hidden HTML comment", hidden_instruction:"Hidden instruction",
+  role_override:"Instruction override", invisible_chars:"Invisible characters", zero_width_chars:"Invisible characters",
+  fake_delimiter:"Fake system delimiter", secret_request:"Asks for secrets", verdict_tampering:"Dictates the verdict",
+  review_manipulation:"Pressures the reviewer", ai_addressed:"Addresses the AI", exfil_markup:"Data-leak link",
+  encoded_instruction:"Encoded instruction", lookalike_chars:"Look-alike letters", too_long:"Too long",
+  semantic_injection:"AI classifier", social_engineering:"Social engineering"};
 
 const make = (id, time, verdict, risk_score, source_type, content, sanitized_content, triggered_rules, explanation) =>
   ({id, pr_number:41 + id, timestamp:"2026-12-22T" + time + ":00+01:00", verdict, risk_score, source_type, content, sanitized_content, triggered_rules, explanation});

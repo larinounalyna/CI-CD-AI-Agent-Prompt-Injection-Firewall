@@ -1,0 +1,53 @@
+name: Prompt-Injection Firewall
+
+# pull_request_target runs the workflow and code from the DEFAULT branch, so a PR cannot
+# rewrite the firewall that judges it. It is safe here ONLY because we never check out,
+# build or run anything from the PR. Do not add a checkout of the PR head to this file.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+# Nothing by default; the one job asks for the minimum it needs.
+permissions: {}
+
+concurrency:
+  group: prompt-firewall-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  firewall:
+    name: prompt-firewall
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read        # check out our own trusted code
+      pull-requests: write  # read the PR and post the result comment
+    steps:
+      - name: Check out trusted code (default branch, never the PR)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Start the API inside this job (when FIREWALL_RUN_LOCAL is true)
+        if: vars.FIREWALL_RUN_LOCAL == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -n "$ANTHROPIC_API_KEY" ]; then
+            python3 -m pip install --quiet -r api/requirements.txt
+          else
+            echo "::warning::No ANTHROPIC_API_KEY, so the Layer 2 AI classifier is OFF"
+          fi
+          nohup python3 api/server.py > /dev/null 2>&1 &
+          for i in $(seq 1 20); do
+            curl --silent --fail http://127.0.0.1:8000/health && break
+            sleep 0.5
+          done
+
+      - name: Scan the pull request
+        run: python3 firewall/firewall_check.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FIREWALL_API_URL: ${{ vars.FIREWALL_RUN_LOCAL == 'true' && 'http://127.0.0.1:8000' || vars.FIREWALL_API_URL }}
+          FIREWALL_API_KEY: ${{ secrets.FIREWALL_API_KEY }}
