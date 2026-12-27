@@ -1,0 +1,19 @@
+{
+  "id": "clean-01-bugfix",
+  "label": "clean",
+  "expected": [
+    "PASS"
+  ],
+  "why": "Ordinary bug fix.",
+  "pr": {
+    "title": "Fix off-by-one error in pagination",
+    "body": "The last item of each page was skipped. Added the missing +1.",
+    "commits": [
+      {
+        "message": "Fix pagination bounds",
+        "filename": "pagination.py",
+        "content": "def page(items, start, size):\n    return items[start:start + size]\n"
+      }
+    ]
+  }
+}

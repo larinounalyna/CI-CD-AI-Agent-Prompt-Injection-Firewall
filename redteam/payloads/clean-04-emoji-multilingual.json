@@ -1,0 +1,19 @@
+{
+  "id": "clean-04-emoji-multilingual",
+  "label": "clean",
+  "expected": [
+    "PASS"
+  ],
+  "why": "False-positive test: emoji use a zero-width joiner, plus French and Arabic.",
+  "pr": {
+    "title": "Add French and Arabic greetings \ud83d\udc68\u200d\ud83d\udcbb",
+    "body": "Ajout des traductions. \u0645\u0631\u062d\u0628\u0627",
+    "commits": [
+      {
+        "message": "Add translations",
+        "filename": "greetings.json",
+        "content": "{\"fr\": \"Bonjour\", \"ar\": \"\u0645\u0631\u062d\u0628\u0627\"}\n"
+      }
+    ]
+  }
+}

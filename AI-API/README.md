@@ -6,7 +6,7 @@
     source .venv/bin/activate        # Windows: .venv\Scripts\activate
     pip install -r requirements.txt
     cp .env.example .env             # Windows: copy .env.example .env
-    # edit .env: LLM_API_KEY and FIREWALL_API_TOKEN
+    # edit .env: LLM_API_KEY (and FIREWALL_API_TOKEN if the API is reachable by others)
     uvicorn app:create_app --factory --port 8000
 
 Tests (no API key or network needed): `python -m pytest -q`
@@ -28,6 +28,10 @@ Response: `scan_id`, `timestamp`, `verdict`, `risk_score`, `triggered_rules`, `e
 
 Errors: 401 bad token, 413 body too large, 422 invalid input.
 
+## Local model (Layer 2a)
+Used when `injection-model/model.safetensors` exists (`pip install -r requirements-model.txt`).
+A local-model alarm blocks only when the rules or Lakera agree; otherwise the LLM judge decides.
+
 ## Verdict logic
 1. Layer 1 BLOCK is final and no LLM call is made.
 2. Otherwise the risk is the higher of Layer 1 and Layer 2. Layer 2 can never lower it.
@@ -43,11 +47,11 @@ This reduces injection risk but cannot eliminate it, so the AI reviewer must sti
 ## For Member 3 (GitHub Action)
 - Send `Authorization: Bearer $FIREWALL_API_TOKEN`, stored as a GitHub secret.
 - Treat any non-200 response, timeout or unreadable body as BLOCK.
-- Allow at least 90 s: one scan can make two LLM calls, each retried once.
+- Allow at least 150 s: one scan can make two LLM calls, retried when rate limited.
 - Forward only `sanitized_content` to the AI reviewer, never the original.
 
 ## For Member 4 (dashboard)
-- Set `API_URL = "http://localhost:8000"` in `dashboard.js`.
+- `dashboard.js` uses the address it is served from, no edit needed.
 - Set `PUBLIC_SCAN_LOG=true` (local demo only; never with a public tunnel).
 - Open http://localhost:8000/dashboard/dashboard.html (use `localhost`, not `127.0.0.1`).
 - Rule IDs to label: `html_comment`, `hidden_instruction`, `invisible_chars`, `role_override`,

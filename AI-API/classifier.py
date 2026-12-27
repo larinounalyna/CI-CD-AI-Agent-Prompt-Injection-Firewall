@@ -78,6 +78,15 @@ def parse_reply(reply: str) -> Result:
                   " ".join(reason.split())[:300])
 
 
+def _retry_delay(exc: Exception, attempt: int) -> float:
+    """Free tiers answer 429 with Retry-After; wait that long, but never more than 30 s."""
+    response = getattr(exc, "response", None)
+    try:
+        return min(max(float(response.headers["retry-after"]), 1.0), 30.0)
+    except (AttributeError, KeyError, ValueError):
+        return float(attempt)
+
+
 class Classifier:
     def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None):
         self.s = settings
@@ -93,23 +102,25 @@ class Classifier:
                      "messages": messages})
         # OpenAI-compatible chat completions
         return (f"{s.base_url}/chat/completions", {"Authorization": f"Bearer {s.api_key}"},
-                {"model": s.model, "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages]})
+                {"model": s.model, "temperature": 0, "response_format": {"type": "json_object"},
+                 **({"reasoning_effort": "low"} if "gpt-oss" in s.model else {}),
+                 "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages]})
 
     def classify(self, source_type: str, content: str) -> Result:
         if not self.s.classifier_ready:
             raise ClassifierError("LLM_API_KEY or LLM_MODEL is not set")
         url, headers, body = self._request(wrap(source_type, content))
-        for attempt in (1, 2):  # one retry for transient failures
+        for attempt in (1, 2, 3, 4):  # retry transient failures and rate limits
             try:
                 response = self.client.post(url, headers=headers, json=body)
                 response.raise_for_status()
                 break
             except httpx.HTTPError as exc:
                 status = getattr(getattr(exc, "response", None), "status_code", None)
-                if attempt == 2 or (status is not None and status != 429 and status < 500):
+                if attempt == 4 or (status is not None and status != 429 and status < 500):
                     # Do not include provider response bodies: they may echo input.
                     raise ClassifierError(f"LLM request failed ({status or type(exc).__name__})") from exc
-                time.sleep(1)
+                time.sleep(_retry_delay(exc, attempt))
         try:
             data = response.json()
             if self.s.provider == "anthropic":

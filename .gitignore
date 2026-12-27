@@ -1,4 +1,13 @@
+# Secrets and local data
 .env
 *.db
+
+# Model weights: too big for git, shipped as a release asset
+injection-model/
+injection-model.zip
+
+# Python
 __pycache__/
+*.pyc
+.venv/
 .pytest_cache/

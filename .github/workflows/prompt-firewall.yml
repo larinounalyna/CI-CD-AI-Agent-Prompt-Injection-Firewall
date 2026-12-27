@@ -1,0 +1,80 @@
+name: Prompt-Injection Firewall
+
+# pull_request_target runs the workflow and code from the DEFAULT branch, so a PR cannot
+# rewrite the firewall that judges it. It is safe here ONLY because we never check out,
+# build or run anything from the PR. Do not add a checkout of the PR head to this file.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+# Nothing by default; the one job asks for the minimum it needs.
+permissions: {}
+
+concurrency:
+  group: prompt-firewall-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # Release that holds injection-model.zip, and the only file we accept from it.
+  MODEL_TAG: model-v1
+  MODEL_SHA256: 152fe88f4d1f706238ce5bfd3f1068fc91dd4bdd9dd4f17a3a35a6240289dd3f
+
+jobs:
+  firewall:
+    name: prompt-firewall
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read        # check out our own trusted code and download the model
+      pull-requests: write  # read the PR and post the result comment
+    steps:
+      - name: Check out trusted code (default branch, never the PR)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      # Used when FIREWALL_API_URL is empty: the whole API runs inside this job.
+      - name: Start the API inside this job
+        if: vars.FIREWALL_API_URL == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LLM_PROVIDER: openai
+          LLM_BASE_URL: https://api.groq.com/openai/v1
+          LLM_MODEL: openai/gpt-oss-120b
+          LLM_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          LLM_TIMEOUT_SECONDS: "30"
+          LAKERA_GUARD_API_KEY: ${{ secrets.LAKERA_GUARD_API_KEY }}
+        run: |
+          [ -n "$LLM_API_KEY" ] || echo "::error::Secret GROQ_API_KEY is missing: everything will be BLOCKED"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          . "$RUNNER_TEMP/venv/bin/activate"
+          pip install --quiet -r AI-API/requirements.txt
+          # The local model is optional: without the release the LLM judge works alone.
+          if gh release download "$MODEL_TAG" --repo "$GITHUB_REPOSITORY" \
+               --pattern injection-model.zip --dir "$RUNNER_TEMP"; then
+            echo "$MODEL_SHA256  $RUNNER_TEMP/injection-model.zip" | sha256sum --check --strict
+            unzip -q "$RUNNER_TEMP/injection-model.zip" -d AI-API/injection-model
+            pip install --quiet torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+            pip install --quiet -r AI-API/requirements-model.txt
+          else
+            echo "::warning::No model release '$MODEL_TAG': running without the local model"
+          fi
+          unset GH_TOKEN
+          (cd AI-API && nohup uvicorn app:create_app --factory --host 127.0.0.1 --port 8000 \
+             > "$RUNNER_TEMP/api.log" 2>&1 &)
+          for i in $(seq 1 120); do
+            curl --silent --fail http://127.0.0.1:8000/health && exit 0
+            sleep 1
+          done
+          tail -n 30 "$RUNNER_TEMP/api.log"
+          exit 1
+
+      # Runs even if the step above failed: if the API failed to start, this still blocks and explains why on the PR.
+      - name: Scan the pull request
+        if: '!cancelled()'
+        run: python3 firewall/firewall_check.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FIREWALL_API_URL: ${{ vars.FIREWALL_API_URL || 'http://127.0.0.1:8000' }}
+          FIREWALL_API_TOKEN: ${{ secrets.FIREWALL_API_TOKEN }}

@@ -11,13 +11,15 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from classifier import Classifier
 from config import Settings, load_settings
 from inspector import inspect
+from local_model import Cascade
 from storage import ScanStore
 
 MAX_CONTENT_CHARS = 100_000   # above Layer 1's 20,000 limit the verdict is BLOCK
@@ -93,12 +95,20 @@ def create_app(settings: Settings | None = None, classifier=None) -> FastAPI:
         classifier = Classifier(settings)
         if not settings.classifier_ready:
             log.warning("LLM_API_KEY/LLM_MODEL missing: scans will be BLOCKED (fail closed)")
+        if settings.model_dir and (Path(settings.model_dir) / "model.safetensors").is_file():
+            classifier = Cascade(classifier, settings.model_dir)
+        else:
+            log.warning("Local model not found: using the LLM judge only")
     if not settings.api_token:
         log.warning("FIREWALL_API_TOKEN is not set: POST /scan is unauthenticated")
 
     store = ScanStore(settings.db_path)
     app = FastAPI(title="CI/CD Prompt Injection Firewall", version="1.0.0")
     app.add_middleware(BodyLimit, limit=MAX_BODY_BYTES)
+    if not settings.api_token or settings.public_scan_log:
+        # Unauthenticated access is for this machine only; this also stops DNS rebinding.
+        app.add_middleware(TrustedHostMiddleware,
+                           allowed_hosts=["localhost", "127.0.0.1", "testserver"])
 
     def check_token(request: Request) -> None:
         supplied = request.headers.get("authorization", "").encode()
@@ -142,8 +152,11 @@ def create_app(settings: Settings | None = None, classifier=None) -> FastAPI:
     def health():
         layer2 = ("disabled" if classifier is None
                   else "ready" if settings.classifier_ready else "not_configured")
-        return {"status": "ok", "layer2": layer2}
+        return {"status": "ok", "layer2": layer2,
+                "local_model": "loaded" if isinstance(classifier, Cascade) else "absent"}
 
     if DASHBOARD.is_dir():  # same origin as the API, so no CORS is needed
         app.mount("/dashboard", StaticFiles(directory=DASHBOARD), name="dashboard")
+        app.get("/", include_in_schema=False)(
+            lambda: RedirectResponse("/dashboard/dashboard.html"))
     return app

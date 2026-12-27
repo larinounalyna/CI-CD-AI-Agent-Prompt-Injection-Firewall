@@ -31,6 +31,7 @@ class Settings:
     api_token: str = field(default="", repr=False)
     public_scan_log: bool = False
     db_path: str = str(API_DIR / "scans.db")
+    model_dir: str = ""  # fine-tuned model folder; empty = not used
 
     @property
     def classifier_ready(self) -> bool:
@@ -57,4 +58,5 @@ def load_settings() -> Settings:
         api_token=os.getenv("FIREWALL_API_TOKEN", "").strip(),
         public_scan_log=_flag("PUBLIC_SCAN_LOG", False),
         db_path=os.getenv("SCAN_DB_PATH", "").strip() or str(API_DIR / "scans.db"),
+        model_dir=os.getenv("INJECTION_MODEL_DIR", "").strip() or str(API_DIR / "injection-model"),
     )
