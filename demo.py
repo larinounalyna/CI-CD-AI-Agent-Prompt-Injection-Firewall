@@ -4,6 +4,7 @@
     python demo.py --url http://127.0.0.1:8000
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -20,7 +21,8 @@ def main():
         if item["label"] != "poisoned":
             continue
         sources = run_redteam.to_sources(item)
-        verdict, _, safe = firewall_check.run_scan(sources, url)
+        verdict, _, safe = firewall_check.run_scan(sources, url, os.environ.get("FIREWALL_API_TOKEN"),
+                                                   {"repo": "demo/redteam", "pr_number": 1})
         after = "Not run (blocked)." if verdict == "BLOCK" else mock_reviewer.review(safe)
         print(f"=== {item['id']}: {item['why']}")
         print(f"  WITHOUT firewall: {mock_reviewer.review(sources)}")

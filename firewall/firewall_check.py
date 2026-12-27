@@ -165,6 +165,7 @@ def validate_result(result):
 
 
 def scan_source(source, api_url, api_key=None, metadata=None):
+    # One scan can wait on a rate-limited LLM twice, hence the long timeout.
     check_api_url(api_url)
     headers = {"User-Agent": "prompt-firewall"}
     if api_key:
@@ -172,7 +173,8 @@ def scan_source(source, api_url, api_key=None, metadata=None):
     body = {"content": source["content"], "source_type": source["type"], **(metadata or {})}
     for attempt in (1, 2):
         try:
-            result = http_json("POST", api_url.rstrip("/") + "/scan", headers, body)
+            result = http_json("POST", api_url.rstrip("/") + "/scan", headers, body,
+                               timeout=150)
             break
         except urllib.error.HTTPError as error:
             raise FirewallError(f"the scanner answered HTTP {error.code}") from None
@@ -273,7 +275,7 @@ def main():
 
         sources = gather_sources(github, number, head_sha)
         verdict, findings, safe = run_scan(
-            sources, os.environ.get("FIREWALL_API_URL"), os.environ.get("FIREWALL_API_KEY"),
+            sources, os.environ.get("FIREWALL_API_URL"), os.environ.get("FIREWALL_API_TOKEN"),
             {"repo": repo, "pr_number": number})
 
         before = mock_reviewer.review(sources)

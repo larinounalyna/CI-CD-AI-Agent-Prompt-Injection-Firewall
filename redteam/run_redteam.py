@@ -7,17 +7,17 @@
 import argparse
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "firewall"))
 
 import firewall_check  # noqa: E402
-sys.path.insert(0, str(ROOT / "api"))
-import server  # noqa: E402
 
 
 def load_payloads():
@@ -38,25 +38,41 @@ def to_sources(item):
     return sources
 
 
-def start_local():
+def start_local(rules_only=False):
+    """Run Member 2's API in a background thread, configured by AI-API/.env."""
+    import dataclasses
+    sys.path.insert(0, str(ROOT / "AI-API"))
+    import uvicorn
+    from app import create_app
+    from config import load_settings
+
+    settings = load_settings()
     # A temporary log, so test runs do not fill the team's dashboard database.
-    os.environ.setdefault("FIREWALL_DB", os.path.join(tempfile.mkdtemp(), "scans.db"))
-    api = server.make_server(0)  # any free port
-    threading.Thread(target=api.serve_forever, daemon=True).start()
-    layer2 = "ON" if server.classifier.enabled() else "OFF (set ANTHROPIC_API_KEY)"
-    print(f"Local API started. Layer 2 AI classifier: {layer2}\n")
-    return f"http://127.0.0.1:{api.server_address[1]}"
+    settings = dataclasses.replace(settings, api_token="",
+                                   db_path=os.path.join(tempfile.mkdtemp(), "scans.db"),
+                                   layer2_enabled=settings.layer2_enabled and not rules_only)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(create_app(settings), host="127.0.0.1",
+                                           port=port, log_level="warning"))
+    threading.Thread(target=server.run, daemon=True).start()
+    while not server.started:
+        time.sleep(0.1)
+    layer2 = "OFF (rules only)" if not settings.layer2_enabled else (
+        "ON" if settings.classifier_ready else "NOT CONFIGURED: set LLM_API_KEY, else all is BLOCKED")
+    print(f"Local API started. Layer 2: {layer2}\n")
+    return f"http://127.0.0.1:{port}"
 
 
 def scanner_url(description):
     parser = argparse.ArgumentParser(description=description)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--local", action="store_true", help="start the API from this folder")
-    group.add_argument("--url", help="base URL of the real scanner API")
+    group.add_argument("--url", help="base URL of a running scanner API")
+    parser.add_argument("--rules-only", action="store_true", help="with --local: Layer 1 only")
     args = parser.parse_args()
-    if args.local:
-        return start_local()
-    return args.url
+    return start_local(args.rules_only) if args.local else args.url
 
 
 def main():
@@ -65,7 +81,7 @@ def main():
     print(f"{'payload':32} {'expected':16} {'got':9} result")
     for number, item in enumerate(load_payloads(), 1):
         try:
-            got = firewall_check.run_scan(to_sources(item), url, os.environ.get("FIREWALL_API_KEY"),
+            got = firewall_check.run_scan(to_sources(item), url, os.environ.get("FIREWALL_API_TOKEN"),
                                           {"repo": "demo/redteam", "pr_number": number})[0]
         except firewall_check.FirewallError as failure:
             errors.append(f"{item['id']}: {failure}")

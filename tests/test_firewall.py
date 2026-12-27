@@ -18,8 +18,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "firewall"))
 
 import firewall_check  # noqa: E402
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "api"))
-import server  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "AI-API"))
+import inspector  # noqa: E402
 
 
 def serve(server):
@@ -66,7 +66,7 @@ class Fake:
                 if self.path == "/scan":
                     if fake.scan_reply:
                         return self.send(*fake.scan_reply)
-                    return self.ok(server.inspect(body["source_type"], body["content"], "o/r", 1))
+                    return self.ok(inspector.inspect(body["source_type"], body["content"], "o/r", 1, None))
                 fake.comments.append({"id": 1, "body": body["body"],
                                       "user": {"login": "github-actions[bot]"}})
                 self.ok({})

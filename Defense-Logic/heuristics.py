@@ -181,7 +181,9 @@ def scan(source_type, content, repo, pr_number):
     explanation = ("Text " + "; ".join(EXPLAIN[r] for r in rules) + "."
                    if rules else "No heuristic signals found.")
     # Code must not be rewritten, so a suspicious diff fails closed.
-    if source_type == "diff" and verdict == "SANITIZE":
+    # The same goes for text that imitates a system message: removing the marker
+    # would keep the attacker's orders that followed it.
+    if verdict == "SANITIZE" and (source_type == "diff" or "fake_delimiter" in hits):
         verdict = "BLOCK"
     if verdict == "BLOCK":
         cleaned = ""
